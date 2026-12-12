@@ -10,6 +10,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Built with WXT](https://img.shields.io/badge/Built%20with-WXT-0A84FF)](https://wxt.dev/)
 [![Tests](https://img.shields.io/badge/tests-123%20passing-34C759)](./TESTING.md)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-FF9F0A)](./LICENSE)
 [![Status](https://img.shields.io/badge/status-active-34C759)](#)
 
 Made by **Rehan Mazhar**
@@ -172,6 +173,15 @@ tests/                  DOM-level tests
 | Address button disabled | The pasted address must include name, street, city and postcode. Check the preview and error line. |
 | Early Bird finds nothing | Enable the module, open checkout and press **Scan more**. A dynamic search shell yields no results. |
 | Downloads fail | Check `chrome://downloads`; some CDN URLs expire and need a page refresh. |
+
+## License
+
+R1 Linker is **source-available** under the [PolyForm Noncommercial License 1.0.0](./LICENSE).
+
+- **Free for noncommercial use**: personal projects, study, research, hobby use, and noncommercial organizations.
+- **No selling or commercial use**: you may not sell the extension, bundle it into a paid product, or use it commercially without a separate license from the licensor.
+
+This is not an OSI open-source license. Commercial licensing requires a separate agreement with Rehan Mazhar.
 
 ## Credits
 
