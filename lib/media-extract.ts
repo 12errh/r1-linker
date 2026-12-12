@@ -15,12 +15,16 @@ const IGNORED_BRANCH =
   /(^|[._-])(recommend|more.?to.?love|feedback|evaluation|review|rating|qa|question|crosslink|coupon|seller.?other|related|similar|also.?viewed|bundle.?recommend)/i;
 
 const VIDEO_KEY = /video|m3u8|playaddress|playurl|\.mp4/i;
-const DESCRIPTION_KEY = /desc|detail/i;
-const VARIANT_KEY = /sku|variant|property/i;
 const MAIN_KEY =
   /^(imagelist|imagepathlist|summimagepathlist|images|gallery|mainimage|bigimage|productmainimage|headerimage|imageurl|imgurl|image)$/i;
 const MAIN_BRANCH = /gallery|main|header|media|pdp|image/i;
-const NOT_MAIN_BRANCH = /seller|shop|store|user|avatar|brand|logo|icon|review|feedback/i;
+const NOT_MAIN_BRANCH = /seller|shop|store|user|avatar|brand|logo|icon|review|feedback|i18n|banner/i;
+
+const VARIANT_TOKEN = /sku|variant|swatch|propertyvalue/i;
+const DESCRIPTION_TOKEN = /desc|detail/i;
+const MEDIA_TOKEN = /image|img|thumb|photo|picture|(?:^|[._])pic(?:$|[._])/i;
+/** Keys that look like media but never describe the product itself. */
+const HARD_EXCLUDE = /i18n|icon|sprite|logo|banner|coupon|badge|avatar|flag/i;
 
 const IMAGE_ATTR_RE =
   /(?:src|data-src|data-ks-lazyload|data-lazy-src)\s*=\s*["']([^"'\s>]+)["']/gi;
@@ -37,19 +41,22 @@ function branchTail(branch: string, segments = 2): string {
   return branch.split('.').slice(-segments).join('.');
 }
 
-function categoryFor(key: string, branch: string): MediaCategory | null {
-  if (VIDEO_KEY.test(key)) return 'video';
-  if (DESCRIPTION_KEY.test(key) || DESCRIPTION_KEY.test(branch)) return 'description';
-  if (VARIANT_KEY.test(key) || VARIANT_KEY.test(branch)) return 'variant';
+function isVariantMedia(path: string): boolean {
+  return VARIANT_TOKEN.test(path) && MEDIA_TOKEN.test(path) && !HARD_EXCLUDE.test(path);
+}
 
+function isDescriptionMedia(path: string): boolean {
+  return DESCRIPTION_TOKEN.test(path) && (MEDIA_TOKEN.test(path) || /html/i.test(path)) && !HARD_EXCLUDE.test(path);
+}
+
+function mainCategoryFor(key: string, branch: string): MediaCategory | null {
+  if (VIDEO_KEY.test(key)) return 'video';
   const tail = branchTail(branch);
   if (NOT_MAIN_BRANCH.test(tail)) return null;
 
   const lowered = key.toLowerCase();
   if (lowered === 'imagepathlist' || lowered === 'summimagepathlist') return 'main';
-  if (MAIN_KEY.test(key)) {
-    if (branch === '' || MAIN_BRANCH.test(tail)) return 'main';
-  }
+  if (MAIN_KEY.test(key) && (branch === '' || MAIN_BRANCH.test(tail))) return 'main';
   return null;
 }
 
@@ -148,18 +155,39 @@ function walk(value: unknown, acc: MediaAccumulator, branch: string, depth: numb
     const nextBranch = branch ? `${branch}.${key}` : key;
     if (branchIsIgnored(nextBranch)) continue;
 
+    // `summImagePathList` is only a thumbnail fallback; prefer the full list.
+    if (
+      key.toLowerCase() === 'summimagepathlist' &&
+      Array.isArray(obj.imagePathList) &&
+      obj.imagePathList.length > 0
+    ) {
+      continue;
+    }
+
     if (typeof child === 'string') {
-      const category = categoryFor(key, branch);
-      if (category === 'description' && /<img\b/i.test(child)) {
-        for (const image of imagesFromHtml(child)) add(acc, image, 'description');
-      } else if (category) {
-        add(acc, child, category);
+      if (isVideoUrl(child) || VIDEO_KEY.test(key)) {
+        add(acc, child, 'video');
+      } else if (isVariantMedia(nextBranch)) {
+        add(acc, child, 'variant');
+      } else if (isDescriptionMedia(nextBranch)) {
+        if (/<img\b/i.test(child)) {
+          for (const image of imagesFromHtml(child)) add(acc, image, 'description');
+        } else {
+          add(acc, child, 'description');
+        }
+      } else {
+        const main = mainCategoryFor(key, branch);
+        if (main) add(acc, child, main);
       }
       continue;
     }
 
     if (Array.isArray(child)) {
-      const category = categoryFor(key, branch);
+      let category: MediaCategory | null = null;
+      if (isVariantMedia(nextBranch)) category = 'variant';
+      else if (isDescriptionMedia(nextBranch)) category = 'description';
+      else category = mainCategoryFor(key, branch);
+
       if (category) {
         for (const item of child) {
           if (typeof item === 'string') {

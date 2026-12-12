@@ -144,6 +144,48 @@ describe('collectMediaFromValue', () => {
     expect(collected.counts).toEqual({ main: 6, variant: 8, description: 0, video: 0 });
     expect(collected.items.filter((item) => item.category === 'variant')).toHaveLength(8);
   });
+
+  it('ignores SKU banners, i18n icons and size icons', () => {
+    const variant = 'https://ae-pic-a1.aliexpress-media.com/kf/Svariant.jpg';
+    const payload = {
+      data: {
+        result: {
+          PRICE_BANNER: {
+            skuBannerMap: {
+              '1': {
+                background: 'https://ae-pic-a1.aliexpress-media.com/kf/Sbanner.png',
+                slogan: 'https://ae-pic-a1.aliexpress-media.com/kf/Sslogan.png',
+              },
+            },
+          },
+          GLOBAL_DATA: {
+            globalData: {
+              i18n: { SKUModule: { SKU_HOT_IMAGE: 'https://gw.alicdn.com/x-tps-24-24.png' } },
+            },
+          },
+          SKU: {
+            skuProperties: [
+              {
+                sizeInfo: { icon: 'https://ae-pic-a1.aliexpress-media.com/kf/Sicon/36x36.png' },
+                skuPropertyValues: [{ skuPropertyImagePath: variant }],
+              },
+            ],
+          },
+        },
+      },
+    };
+    const collected = collectMediaFromValue(payload);
+    expect(collected.counts).toEqual({ main: 0, variant: 1, description: 0, video: 0 });
+    expect(collected.items[0]?.url).toBe(variant);
+  });
+
+  it('drops summImagePathList when the full imagePathList exists', () => {
+    const full = 'https://ae-pic-a1.aliexpress-media.com/kf/Smain.jpg';
+    const thumb = 'https://ae-pic-a1.aliexpress-media.com/kf/Smain/title.jpg_80x80.jpg';
+    const collected = collectMediaFromValue({ imagePathList: [full], summImagePathList: [thumb] });
+    expect(collected.counts).toEqual({ main: 1, variant: 0, description: 0, video: 0 });
+    expect(collected.items[0]?.url).toBe(full);
+  });
 });
 
 describe('imagesFromHtml', () => {
