@@ -58,7 +58,7 @@ async function scanHtml(
   try {
     const response = await fetchImpl(url, {
       headers: { accept: 'text/html,application/xhtml+xml' },
-      credentials: 'omit',
+      credentials: 'include',
       signal: controller.signal,
     });
     if (!response.ok) {
@@ -125,6 +125,7 @@ export async function scanEarlyBird(
 
   const ranked = rankCandidates(entry.products, {
     neededAmount: params.neededAmount,
+    currency: params.currency,
     excludeItemIds: params.excludeItemIds,
     limit: 24,
   });

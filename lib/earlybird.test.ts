@@ -71,6 +71,41 @@ describe('search HTML extraction', () => {
     expect(extraction.products).toEqual([]);
     expect(extraction.shell).toBe(true);
   });
+
+  it('ignores JS bundle strings when detecting a shell page', () => {
+    const extraction = extractProductsFromHtml(
+      '<html><body><div id="root"></div><script>var a = "itemId"; var b = "productTitle";</script></body></html>',
+    );
+    expect(extraction.products).toEqual([]);
+    expect(extraction.shell).toBe(true);
+  });
+
+  it('reads the _dida_config_ init payload assigned as a JS object literal', () => {
+    const item = {
+      productId: '1005006123456791',
+      title: { seoTitle: 'Long SEO title', displayTitle: 'Phone Case' },
+      image: { imgUrl: '//ae-pic-a1.aliexpress-media.com/kf/case.jpg' },
+      prices: {
+        skuId: '12000060762210199',
+        currencySymbol: '£',
+        salePrice: { minPrice: 3.5, currencyCode: 'GBP' },
+      },
+      trade: { tradeDesc: '982 sold', realTradeCount: '982' },
+    };
+    const html = `<script>window._dida_config_ = {"pageName":"search-pc"};window._dida_config_._init_data_= { data: ${JSON.stringify(
+      { itemList: { content: [item] } },
+    )} };</script><div id="root"></div>`;
+    const extraction = extractProductsFromHtml(html);
+    expect(extraction.parsed).toBe(true);
+    expect(extraction.shell).toBe(false);
+    const product = extraction.products.find((entry) => entry.itemId === '1005006123456791');
+    expect(product).toBeDefined();
+    expect(product?.price).toBe(3.5);
+    expect(product?.currency).toBe('GBP');
+    expect(product?.imageUrl).toBe('https://ae-pic-a1.aliexpress-media.com/kf/case.jpg');
+    expect(product?.skuId).toBe('12000060762210199');
+    expect(product?.sold).toBe(982);
+  });
 });
 
 describe('candidate ranking', () => {

@@ -193,25 +193,29 @@ export async function mountEarlyBird(): Promise<void> {
     const candidate = candidates.find((entry) => entry.itemId === itemId);
     if (!candidate || adding) return;
     adding = itemId;
-    message = 'Reading the item’s cheapest SKU…';
+    message = candidate.skuId ? 'Merging the item into checkout…' : 'Reading the item’s cheapest SKU…';
     render();
     try {
-      const itemUrl = `https://${location.hostname}/item/${itemId}.html`;
-      const response = await fetch(itemUrl, { credentials: 'include' });
-      if (!response.ok) throw new Error(`The item page returned HTTP ${response.status}.`);
-      const html = await response.text();
-      const sku = extractCheapestSkuFromHtml(html, needed() ?? undefined);
-      if (!sku) throw new Error('No purchasable SKU was found on that item.');
+      let skuId = candidate.skuId ?? '';
+      if (!skuId) {
+        const itemUrl = `https://${location.hostname}/item/${itemId}.html`;
+        const response = await fetch(itemUrl, { credentials: 'include' });
+        if (!response.ok) throw new Error(`The item page returned HTTP ${response.status}.`);
+        const html = await response.text();
+        const sku = extractCheapestSkuFromHtml(html, needed() ?? undefined);
+        if (!sku) throw new Error('No purchasable SKU was found on that item.');
+        skuId = sku.skuId;
+      }
 
       const built = buildMultiProductsCheckoutUrl(
         location.href,
         state?.currentItems ?? [],
-        [{ itemId, skuId: sku.skuId, quantity: 1 }],
+        [{ itemId, skuId, quantity: 1 }],
         { addressId: state?.addressId },
       );
       if (!built.ok || !built.url) throw new Error(built.error ?? 'Could not build the checkout URL.');
 
-      message = `Merging ${sku.skuId} into checkout…`;
+      message = `Merging ${skuId} into checkout…`;
       render();
       window.location.assign(built.url);
     } catch (error) {

@@ -25,6 +25,32 @@ export function toUsGlobalItemId(raw: string): string {
   }
 }
 
+const CURRENCY_HINTS: Array<[RegExp, string]> = [
+  [/A\$|\bAUD\b/i, 'AUD'],
+  [/C\$|\bCAD\b/i, 'CAD'],
+  [/£|\bGBP\b/i, 'GBP'],
+  [/€|\bEUR\b/i, 'EUR'],
+  [/¥|\bCNY\b|\bRMB\b/i, 'CNY'],
+  [/\bJPY\b/i, 'JPY'],
+  [/\bPKR\b|Rs\.?/i, 'PKR'],
+  [/\bBRL\b/i, 'BRL'],
+  [/\bINR\b/i, 'INR'],
+  [/\bMXN\b/i, 'MXN'],
+  [/\bTRY\b/i, 'TRY'],
+  [/\bPLN\b/i, 'PLN'],
+  [/\bSEK\b/i, 'SEK'],
+  [/\bAED\b/i, 'AED'],
+  [/\bSAR\b/i, 'SAR'],
+  [/\$|\bUSD\b/i, 'USD'],
+];
+
+function currencyFromText(raw: string): string {
+  for (const [pattern, code] of CURRENCY_HINTS) {
+    if (pattern.test(raw)) return code;
+  }
+  return '';
+}
+
 const CATEGORY_KEYWORDS: Record<string, string[]> = {
   'phone-accessories': ['phone case', 'phone holder', 'usb cable', 'screen protector', 'phone ring'],
   jewelry: ['earrings', 'necklace', 'bracelet', 'hair clip', 'rings'],
@@ -107,17 +133,7 @@ function scalarText(value: unknown, depth = 0): string {
 function priceNumber(value: unknown, depth = 0): { amount: number; currency: string } {
   if (typeof value === 'number' && Number.isFinite(value)) return { amount: value, currency: '' };
   if (typeof value === 'string') {
-    const currency = /£/.test(value)
-      ? 'GBP'
-      : /€/.test(value)
-        ? 'EUR'
-        : /A\$|AUD/i.test(value)
-          ? 'AUD'
-          : /C\$|CAD/i.test(value)
-            ? 'CAD'
-            : /US\$|\$|USD/i.test(value)
-              ? 'USD'
-              : '';
+    const currency = currencyFromText(value);
     const normalized = value.replace(/[^\d.,]/g, '').replace(/,(?=\d{3}\b)/g, '').replace(',', '.');
     const amount = Number.parseFloat(normalized);
     return { amount: Number.isFinite(amount) ? amount : 0, currency };
@@ -128,15 +144,26 @@ function priceNumber(value: unknown, depth = 0): { amount: number; currency: str
   for (const key of ['salePrice', 'minPrice', 'price', 'formattedPrice', 'value', 'amount']) {
     if (obj[key] !== undefined) {
       const parsed = priceNumber(obj[key], depth + 1);
-      if (parsed.amount > 0) return parsed;
+      if (parsed.amount > 0) {
+        if (parsed.currency) return parsed;
+        const code = scalarText(obj.currencyCode ?? obj.currency);
+        const currency =
+          (/^[A-Z]{3}$/.test(code) ? code : '') || currencyFromText(scalarText(obj.currencySymbol));
+        return { amount: parsed.amount, currency };
+      }
     }
   }
-  const currency = scalarText(obj.currency || obj.currencyCode);
-  return { amount: 0, currency };
+  const currency = scalarText(obj.currencyCode || obj.currency || obj.currencySymbol);
+  return { amount: 0, currency: /^[A-Z]{3}$/.test(currency) ? currency : currencyFromText(currency) };
 }
 
 function imageUrl(value: unknown, depth = 0): string {
-  if (typeof value === 'string' && /^https?:\/\//.test(value)) return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    const absolute = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+    return /^https?:\/\//.test(absolute) ? absolute : '';
+  }
   if (Array.isArray(value)) {
     for (const item of value) {
       const result = imageUrl(item, depth + 1);
@@ -184,6 +211,11 @@ function productFromObject(obj: Record<string, unknown>): ExtractedProduct | nul
     imageUrl(record(obj.product)?.image);
   const sale = priceNumber(obj.salePrice ?? obj.price ?? obj.prices ?? obj.productPrice);
   const original = priceNumber(obj.originalPrice ?? obj.originalPriceObj ?? obj.listPrice);
+  const prices = record(obj.prices);
+  const trade = record(obj.trade);
+  const skuId = String(prices?.skuId ?? obj.skuId ?? '')
+    .replace(/\D/g, '')
+    .slice(0, 25);
 
   if (!title || sale.amount <= 0) return null;
 
@@ -202,7 +234,10 @@ function productFromObject(obj: Record<string, unknown>): ExtractedProduct | nul
     price: sale.amount,
     originalPrice: original.amount > sale.amount ? original.amount : undefined,
     currency: sale.currency || original.currency || 'USD',
-    sold: Number(scalarText(obj.lastestVolume ?? obj.sold ?? obj.tradeCount)) || undefined,
+    sold:
+      Number(scalarText(obj.lastestVolume ?? obj.sold ?? obj.tradeCount ?? trade?.realTradeCount ?? trade?.tradeDesc)) ||
+      undefined,
+    skuId: skuId || undefined,
     url: `https://www.aliexpress.com/item/${itemId}.html`,
     createdAt,
   };
@@ -237,6 +272,31 @@ function extractBalanced(text: string, start: number): string | null {
   return null;
 }
 
+/**
+ * AliExpress assigns JS object literals in some payloads, for example
+ * `window._dida_config_._init_data_ = { data: {...} }`. Strict JSON is tried
+ * first; otherwise the value assigned to `data` is parsed.
+ */
+function parseAssignedBlob(blob: string): unknown {
+  try {
+    return JSON.parse(blob);
+  } catch {
+    // Not strict JSON; look for a `data` property below.
+  }
+  const head = blob.slice(0, 300);
+  const match = /["']?data["']?\s*[:=]\s*/.exec(head);
+  if (!match) return undefined;
+  let index = match.index + match[0].length;
+  while (index < blob.length && /\s/.test(blob[index] ?? '')) index += 1;
+  const inner = extractBalanced(blob, index);
+  if (!inner) return undefined;
+  try {
+    return JSON.parse(inner);
+  } catch {
+    return undefined;
+  }
+}
+
 export interface HtmlExtraction {
   products: EarlyBirdCandidate[];
   parsed: boolean;
@@ -264,7 +324,7 @@ export function extractProductsFromHtml(html: string): HtmlExtraction {
   }
 
   const markers =
-    /(?:window\.)?(?:__INIT_DATA_CALLBACK__|__INIT_DATA__|_d_c_\.DCData|DCData|__APOLLO_STATE__|__NUXT__)\s*(?:=|:)?/g;
+    /(?:window\.)?(?:__INIT_DATA_CALLBACK__|__INIT_DATA__|_init_data_|_d_c_\.DCData|DCData|__APOLLO_STATE__|__NUXT__)\s*(?:=|:)?/g;
   for (let match = markers.exec(html); match; match = markers.exec(html)) {
     const windowStart = match.index;
     const braceStart = html.indexOf('{', windowStart);
@@ -274,11 +334,10 @@ export function extractProductsFromHtml(html: string): HtmlExtraction {
     const start = Math.min(...starts);
     const blob = extractBalanced(html, start);
     if (!blob) continue;
-    try {
-      values.push(JSON.parse(blob));
+    const payload = parseAssignedBlob(blob);
+    if (payload !== undefined) {
+      values.push(payload);
       parsed = true;
-    } catch {
-      // AliExpress sometimes assigns JS object literals rather than JSON.
     }
   }
 
@@ -317,16 +376,14 @@ export function extractProductsFromHtml(html: string): HtmlExtraction {
     .sort((a, b) => b.title.length - a.title.length)
     .slice(0, 80);
 
-  const shell =
-    products.length === 0 &&
-    /id=["']root["']/.test(html) &&
-    !/itemId|productId|productTitle/i.test(html);
+  const shell = products.length === 0 && !parsed && /id=["']root["']/.test(html);
 
   return { products, parsed, shell };
 }
 
 export interface RankOptions {
   neededAmount?: number;
+  currency?: string;
   excludeItemIds?: Iterable<string>;
   limit?: number;
 }
@@ -346,7 +403,11 @@ export function rankCandidates<T extends EarlyBirdCandidate>(
     .filter((candidate) => candidate.itemId && candidate.price > 0 && !excluded.has(normalizeItemId(candidate.itemId)))
     .map((candidate) => {
       let score = 20;
-      if (options.neededAmount && options.neededAmount > 0) {
+      const sameCurrency =
+        !options.currency ||
+        !candidate.currency ||
+        candidate.currency.toUpperCase() === options.currency.toUpperCase();
+      if (sameCurrency && options.neededAmount && options.neededAmount > 0) {
         const gap = options.neededAmount;
         if (candidate.price <= gap) {
           score += 30 + (1 - candidate.price / gap) * 25;

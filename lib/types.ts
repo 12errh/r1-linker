@@ -117,6 +117,7 @@ export interface EarlyBirdCandidate {
   price: number;
   currency: string;
   url: string;
+  skuId?: string;
   originalPrice?: number;
   sold?: number;
   score?: number;
